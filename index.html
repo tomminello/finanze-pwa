@@ -35,6 +35,11 @@ h2{font-size:13px;color:var(--mut);font-weight:600;margin-bottom:10px;letter-spa
 .row>span:first-child{min-width:0;overflow-wrap:anywhere}
 input,select,textarea{width:100%;max-width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;min-width:0;display:block}
 input[type="date"]{-webkit-appearance:none;appearance:none;min-height:44px;line-height:1.2}
+.date-range{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.date-range label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}
+.date-range input{margin-bottom:0}
+.range-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.link-btn{font-size:12px;color:var(--fg);background:var(--tint);border:1px solid var(--line);border-radius:8px;padding:5px 10px;white-space:nowrap}
 .filters{display:grid;grid-template-columns:1.35fr 1fr;gap:8px;margin-bottom:10px}
 .filters input,.filters select{margin-bottom:0}
 .btn{background:var(--acc);color:var(--acc-fg);border-radius:12px;padding:12px;width:100%;font-weight:600;margin-bottom:8px}
@@ -115,6 +120,16 @@ const eur=c=>(c/100).toLocaleString("it-IT",{style:"currency",currency:"EUR",use
 const pad=n=>String(n).padStart(2,"0");
 const now=new Date(),today=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
 
+function lastCalendarMonthRange(ref=now){
+  const start=new Date(ref.getFullYear(),ref.getMonth()-1,1);
+  const end=new Date(ref.getFullYear(),ref.getMonth(),0);
+  return {
+    from:`${start.getFullYear()}-${pad(start.getMonth()+1)}-${pad(start.getDate())}`,
+    to:`${end.getFullYear()}-${pad(end.getMonth()+1)}-${pad(end.getDate())}`
+  };
+}
+const defaultRange=lastCalendarMonthRange(now);
+
 const ICONS={
   home:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>`,
   mese:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8.11 2.79"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>`,
@@ -124,7 +139,7 @@ const ICONS={
   add:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`
 };
 
-let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null,searchQ="",catFilter="",wipeArmed=false;
+let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null,searchQ="",catFilter="",dateFrom=defaultRange.from,dateTo=defaultRange.to,wipeArmed=false;
 
 function openDB(){
   return new Promise((resolve,reject)=>{
@@ -188,6 +203,9 @@ async function saveBudgets(){await idbPut("config",{key:"budget",val:budgets})}
 async function saveMeta(){await idbPut("config",{key:"meta",val:meta})}
 
 const list=m=>Object.entries(months[m]||{}).filter(([,t])=>t&&!t.x).map(([id,t])=>({id,...t})).sort((a,b)=>b.d.localeCompare(a.d)||b.id.localeCompare(a.id));
+function allTransactions(){
+  return Object.keys(months).flatMap(k=>list(k)).sort((a,b)=>b.d.localeCompare(a.d)||b.id.localeCompare(a.id));
+}
 function sums(items){const s={in:0,inv:0,out:0,by:{}};for(const t of items){if(t.c==="Entrate")s.in+=t.a;else if(t.c==="Investimenti")s.inv+=t.a;else{s.out+=t.a;s.by[t.c]=(s.by[t.c]||0)+t.a}}return s}
 function summary(s){const left=s.in-s.out;return `<div class="card"><h2>Totale netto (entrate − spese)</h2><div class="hero ${left<0?"neg":""}">${eur(left)}</div><div class="tri"><div><span class="mut">Entrate</span><b class="pos">${eur(s.in)}</b></div><div><span class="mut">Spese</span><b class="neg">${eur(s.out)}</b></div><div><span class="mut">Di cui investiti</span><b>${eur(s.inv)}</b></div></div></div>`}
 
@@ -204,16 +222,14 @@ function matchesQuery(t,q){
   return candidates.some(v=>v.includes(numStr.replace(",","."))||v.includes(numStr.replace(".",",")));
 }
 
+function isExpenseCategory(c){
+  return c!=="Entrate"&&c!=="Investimenti"&&SPESE.includes(c);
+}
+
 function last7DaysExpenses(){
   const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-6);
   const startIso=`${start.getFullYear()}-${pad(start.getMonth()+1)}-${pad(start.getDate())}`;
-  const items=[];
-  for(const k of Object.keys(months)){
-    for(const t of list(k)){
-      if(SPESE.includes(t.c)&&t.d>=startIso&&t.d<=today)items.push(t);
-    }
-  }
-  items.sort((a,b)=>b.d.localeCompare(a.d)||b.id.localeCompare(a.id));
+  const items=allTransactions().filter(t=>t.a>0&&isExpenseCategory(t.c)&&t.d>=startIso&&t.d<=today);
   const total=items.reduce((acc,t)=>acc+t.a,0);
   return {items,total};
 }
@@ -255,20 +271,35 @@ function backupDueInfo(){
   return meta.lastBackup?`Ultimo backup ${days} giorni fa`:`Nessun backup JSON salvato`;
 }
 
+function filteredMovements(){
+  const from=dateFrom&&dateTo&&dateFrom>dateTo?dateTo:dateFrom;
+  const to=dateFrom&&dateTo&&dateFrom>dateTo?dateFrom:dateTo;
+  return allTransactions().filter(t=>{
+    if(from&&t.d<from)return false;
+    if(to&&t.d>to)return false;
+    if(catFilter&&t.c!==catFilter)return false;
+    return matchesQuery(t,searchQ);
+  });
+}
+
 function renderMovList(){
   const box=$("movList");
   if(!box)return;
-  const l=list(ym).filter(t=>(!catFilter||t.c===catFilter)&&matchesQuery(t,searchQ));
-  box.innerHTML=l.map(t=>`<button class="row" data-id="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="mut">${t.d.slice(8)}/${t.d.slice(5,7)} · ${esc(t.c)}</span></span><span class="${t.c==="Entrate"?"pos":""}">${t.c==="Entrate"?"+":"−"}${eur(t.a)}</span></button>`).join("")||'<span class="mut">Nessun movimento corrispondente.</span>';
+  const l=filteredMovements();
+  const s=sums(l);
+  const sumEl=$("movSummary");
+  if(sumEl)sumEl.textContent=`${l.length} movimenti · Uscite ${eur(s.out)} · Entrate ${eur(s.in)}`;
+  box.innerHTML=l.map(t=>`<button class="row" data-id="${esc(t.id)}" data-ym="${t.d.slice(0,7)}"><span>${esc(t.desc)}<br><span class="mut">${t.d.slice(8)}/${t.d.slice(5,7)}/${t.d.slice(0,4)} · ${esc(t.c)}</span></span><span class="${t.c==="Entrate"?"pos":""}">${t.c==="Entrate"?"+":"−"}${eur(t.a)}</span></button>`).join("")||'<span class="mut">Nessun movimento nell’intervallo selezionato.</span>';
 }
 
 function render(){
  const y=ym.slice(0,4),m=+ym.slice(5);
  if(tab==="home")$("title").innerHTML=`<img class="brand-logo" src="icon.svg" alt="Logo"><span>Le mie finanze</span>`;
+ else if(tab==="mov")$("title").textContent="Movimenti";
  else if(tab==="anno")$("title").textContent=y;
  else if(tab==="settings")$("title").textContent="Settings";
  else $("title").textContent=`${MESI[m-1]} ${y}`;
- $("prev").style.visibility=$("next").style.visibility=(tab==="home"||tab==="settings")?"hidden":"visible";
+ $("prev").style.visibility=$("next").style.visibility=(tab==="home"||tab==="mov"||tab==="settings")?"hidden":"visible";
  $("nav").innerHTML=[["home","Home"],["mese","Mese"],["mov","Movimenti"],["anno","Anno"],["settings","Settings"]].map(([k,l])=>`<button data-tab="${k}" aria-current="${k===tab}"><span class="nav-pill">${ICONS[k]}</span><span>${l}</span></button>`).join("");
  $("fab").hidden=!ready||tab==="settings";
  if(!ready){$("view").innerHTML="";return}
@@ -285,7 +316,7 @@ function render(){
   </div>
   <div class="grid-tiles">
     <button class="tile" data-go="mese"><div class="tile-ico">${ICONS.mese}</div><div><strong>Mese</strong><span class="mut">Grafico e budget</span></div></button>
-    <button class="tile" data-go="mov"><div class="tile-ico">${ICONS.mov}</div><div><strong>Movimenti</strong><span class="mut">${movCount} registrati</span></div></button>
+    <button class="tile" data-go="mov"><div class="tile-ico">${ICONS.mov}</div><div><strong>Movimenti</strong><span class="mut">${movCount} nel mese</span></div></button>
     <button class="tile" data-go="anno"><div class="tile-ico">${ICONS.anno}</div><div><strong>Anno</strong><span class="mut">Riepilogo ${y}</span></div></button>
     <button class="tile" data-go="settings"><div class="tile-ico">${ICONS.settings}</div><div><strong>Settings</strong><span class="mut">Backup e budget</span></div></button>
     <button class="tile wide" id="homeAdd"><div class="left"><div class="tile-ico">${ICONS.add}</div><div><strong>Nuovo movimento</strong><span class="mut">Aggiungi entrata, spesa o investimento</span></div></div><span>&#8250;</span></button>
@@ -297,6 +328,14 @@ function render(){
  }
  else if(tab==="mov"){
   h=`<div class="card">
+    <div class="date-range">
+      <label>Data inizio<input id="dateFrom" type="date" value="${esc(dateFrom)}"></label>
+      <label>Data fine<input id="dateTo" type="date" value="${esc(dateTo)}"></label>
+    </div>
+    <div class="range-meta">
+      <span id="movSummary" class="mut"></span>
+      <button type="button" class="link-btn" id="resetRange">Ultimo mese</button>
+    </div>
     <div class="filters">
       <input id="searchMov" type="search" placeholder="Cerca titolo o €" value="${esc(searchQ)}" autocomplete="off">
       <select id="catFilter" aria-label="Filtra categoria">
@@ -426,6 +465,8 @@ $("view").addEventListener("input",e=>{
   if(e.target.id==="searchMov"){searchQ=e.target.value;renderMovList()}
 });
 $("view").addEventListener("change",async e=>{
+  if(e.target.id==="dateFrom"){dateFrom=e.target.value;renderMovList();return}
+  if(e.target.id==="dateTo"){dateTo=e.target.value;renderMovList();return}
   if(e.target.id==="catFilter"){catFilter=e.target.value;renderMovList();return}
   const c=e.target.dataset.budget;if(!c)return;const v=e.target.value.trim()?money(e.target.value):0;if(isNaN(v)){e.target.style.borderColor="var(--neg)";return}
   e.target.style.borderColor="";budgets={...budgets,[c]:v};try{await saveBudgets()}catch(err){fail(err)}
@@ -433,6 +474,7 @@ $("view").addEventListener("change",async e=>{
 $("view").onclick=async e=>{const go=e.target.closest("[data-go]"),r=e.target.closest("[data-id]"),m=e.target.closest("[data-month]");
  if(go){wipeArmed=false;tab=go.dataset.go;render();scrollTo(0,0)}
  else if(e.target.closest("#homeAdd"))openForm();
+ else if(e.target.closest("#resetRange")){const rDef=lastCalendarMonthRange(new Date());dateFrom=rDef.from;dateTo=rDef.to;render()}
  else if(r)openForm(r.dataset.id,r.dataset.ym);
  else if(m){ym=m.dataset.month;tab="mese";render()}
  else if(e.target.id==="expJson"||e.target.id==="expJsonBanner")await exportJson();
