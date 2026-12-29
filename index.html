@@ -33,6 +33,8 @@ h2{font-size:13px;color:var(--mut);font-weight:600;margin-bottom:10px;letter-spa
 .row>span:first-child{min-width:0;overflow-wrap:anywhere}
 input,select,textarea{width:100%;max-width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;min-width:0;display:block}
 input[type="date"]{-webkit-appearance:none;appearance:none;min-height:44px;line-height:1.2}
+.filters{display:grid;grid-template-columns:1.35fr 1fr;gap:8px;margin-bottom:10px}
+.filters input,.filters select{margin-bottom:0}
 .btn{background:var(--acc);color:var(--acc-fg);border-radius:12px;padding:12px;width:100%;font-weight:600;margin-bottom:8px}
 .btn.sec{background:var(--tint);color:var(--fg);border:1px solid var(--line)}
 .btn:disabled{opacity:.4}
@@ -89,7 +91,7 @@ nav button[aria-current=true] .nav-pill{background:var(--tint)}
 <main id="view"></main>
 <button id="fab" aria-label="Nuovo movimento">+</button>
 <nav id="nav"></nav>
-<input id="jsonFile" type="file" accept=".json,application/json" hidden>
+<input id="jsonFile" type="file" accept=".json,application/json" hidden style="display:none">
 <div id="sheet" hidden><form id="form">
 <input id="amt" inputmode="decimal" placeholder="Importo €" autocomplete="off">
 <input id="desc" placeholder="Descrizione" autocomplete="off">
@@ -123,7 +125,7 @@ const ICONS={
   add:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`
 };
 
-let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null;
+let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null,searchQ="",catFilter="";
 
 function openDB(){
   return new Promise((resolve,reject)=>{
@@ -178,6 +180,19 @@ const list=m=>Object.entries(months[m]||{}).filter(([,t])=>t&&!t.x).map(([id,t])
 function sums(items){const s={in:0,inv:0,out:0,by:{}};for(const t of items){if(t.c==="Entrate")s.in+=t.a;else if(t.c==="Investimenti")s.inv+=t.a;else{s.out+=t.a;s.by[t.c]=(s.by[t.c]||0)+t.a}}return s}
 function summary(s){const left=s.in-s.out;return `<div class="card"><h2>Totale netto (entrate − spese)</h2><div class="hero ${left<0?"neg":""}">${eur(left)}</div><div class="tri"><div><span class="mut">Entrate</span><b class="pos">${eur(s.in)}</b></div><div><span class="mut">Spese</span><b class="neg">${eur(s.out)}</b></div><div><span class="mut">Di cui investiti</span><b>${eur(s.inv)}</b></div></div></div>`}
 
+function matchesQuery(t,q){
+  const raw=q.trim().toLowerCase();
+  if(!raw)return true;
+  if(t.desc.toLowerCase().includes(raw))return true;
+  const numStr=raw.replace(/[€\s\u00a0]/g,"");
+  const eurPlain=(t.a/100).toFixed(2);
+  const eurComma=eurPlain.replace(".",",");
+  const eurNoZero=eurPlain.replace(/\.?0+$/,"");
+  const eurCommaNoZero=eurComma.replace(/,?0+$/,"");
+  const candidates=[eurPlain,eurComma,eurNoZero,eurCommaNoZero,String(t.a)];
+  return candidates.some(v=>v.includes(numStr.replace(",","."))||v.includes(numStr.replace(".",",")));
+}
+
 function last7DaysExpenses(){
   const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-6);
   const startIso=`${start.getFullYear()}-${pad(start.getMonth()+1)}-${pad(start.getDate())}`;
@@ -229,6 +244,13 @@ function backupDueInfo(){
   return meta.lastBackup?`Ultimo backup ${days} giorni fa`:`Nessun backup JSON salvato`;
 }
 
+function renderMovList(){
+  const box=$("movList");
+  if(!box)return;
+  const l=list(ym).filter(t=>(!catFilter||t.c===catFilter)&&matchesQuery(t,searchQ));
+  box.innerHTML=l.map(t=>`<button class="row" data-id="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="mut">${t.d.slice(8)}/${t.d.slice(5,7)} · ${esc(t.c)}</span></span><span class="${t.c==="Entrate"?"pos":""}">${t.c==="Entrate"?"+":"−"}${eur(t.a)}</span></button>`).join("")||'<span class="mut">Nessun movimento corrispondente.</span>';
+}
+
 function render(){
  const y=ym.slice(0,4),m=+ym.slice(5);
  if(tab==="home")$("title").innerHTML=`<img class="brand-logo" src="icon.svg" alt="Logo"><span>Le mie finanze</span>`;
@@ -241,8 +263,8 @@ function render(){
  if(!ready){$("view").innerHTML="";return}
  let h="";
  if(tab==="home"){
-  const s=sums(list(ym)),movCount=list(ym).length,w=last7DaysExpenses();
-  h=summary(s)+`
+  const movCount=list(ym).length,w=last7DaysExpenses();
+  h=`
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
       <h2 style="margin:0">Spese ultimi 7 giorni</h2>
@@ -263,8 +285,16 @@ function render(){
   h=summary(s)+(pieChart(s,true,"Spese del mese per categoria")||'<div class="card mut">Nessuna spesa in questo mese. Tocca + per aggiungerne una.</div>');
  }
  else if(tab==="mov"){
-  const l=list(ym);
-  h=`<div class="card">${l.map(t=>`<button class="row" data-id="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="mut">${t.d.slice(8)}/${t.d.slice(5,7)} · ${esc(t.c)}</span></span><span class="${t.c==="Entrate"?"pos":""}">${t.c==="Entrate"?"+":"−"}${eur(t.a)}</span></button>`).join("")||'<span class="mut">Nessun movimento.</span>'}</div>`;
+  h=`<div class="card">
+    <div class="filters">
+      <input id="searchMov" type="search" placeholder="Cerca titolo o €" value="${esc(searchQ)}" autocomplete="off">
+      <select id="catFilter" aria-label="Filtra categoria">
+        <option value="">Tutte</option>
+        ${CATS.map(c=>`<option value="${esc(c)}"${catFilter===c?" selected":""}>${esc(c)}</option>`).join("")}
+      </select>
+    </div>
+    <div id="movList"></div>
+  </div>`;
  }
  else if(tab==="anno"){
   const all=Object.keys(months).filter(k=>k.startsWith(y)).flatMap(list);
@@ -284,6 +314,7 @@ function render(){
   <div id="ioMsg" class="mut"></div></div>`;
  }
  $("view").innerHTML=h;
+ if(tab==="mov")renderMovList();
 }
 
 const money=s=>{s=String(s).replace(/[€\s\u00a0]/g,"");if(s.includes(",")||/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"").replace(",",".");return /^\d+(\.\d{1,2})?$/.test(s)?Math.round(s*100):NaN};
@@ -379,8 +410,14 @@ $("jsonFile").onchange=async e=>{
   const f=e.target.files?.[0];e.target.value="";if(!f)return;
   try{await importJsonText(await f.text())}catch(err){const msg=$("ioMsg");if(msg)msg.textContent="Errore import JSON: "+err.message}
 };
-$("view").addEventListener("change",async e=>{const c=e.target.dataset.budget;if(!c)return;const v=e.target.value.trim()?money(e.target.value):0;if(isNaN(v)){e.target.style.borderColor="var(--neg)";return}
- e.target.style.borderColor="";budgets={...budgets,[c]:v};try{await saveBudgets()}catch(err){fail(err)}});
+$("view").addEventListener("input",e=>{
+  if(e.target.id==="searchMov"){searchQ=e.target.value;renderMovList()}
+});
+$("view").addEventListener("change",async e=>{
+  if(e.target.id==="catFilter"){catFilter=e.target.value;renderMovList();return}
+  const c=e.target.dataset.budget;if(!c)return;const v=e.target.value.trim()?money(e.target.value):0;if(isNaN(v)){e.target.style.borderColor="var(--neg)";return}
+  e.target.style.borderColor="";budgets={...budgets,[c]:v};try{await saveBudgets()}catch(err){fail(err)}
+});
 $("view").onclick=async e=>{const go=e.target.closest("[data-go]"),r=e.target.closest("[data-id]"),m=e.target.closest("[data-month]");
  if(go){tab=go.dataset.go;render();scrollTo(0,0)}
  else if(e.target.closest("#homeAdd"))openForm();
