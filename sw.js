@@ -1,4 +1,4 @@
-const CACHE = "finanze-pwa-v1";
+const CACHE = "finanze-pwa-v2";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {
