@@ -37,6 +37,7 @@ input[type="date"]{-webkit-appearance:none;appearance:none;min-height:44px;line-
 .filters input,.filters select{margin-bottom:0}
 .btn{background:var(--acc);color:var(--acc-fg);border-radius:12px;padding:12px;width:100%;font-weight:600;margin-bottom:8px}
 .btn.sec{background:var(--tint);color:var(--fg);border:1px solid var(--line)}
+.btn.danger{background:transparent;color:var(--neg);border:1px solid var(--neg)}
 .btn:disabled{opacity:.4}
 header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;min-height:44px}
 header button{width:44px;height:44px;font-size:26px;color:var(--fg);background:var(--tint);border-radius:12px;flex:0 0 44px}
@@ -101,12 +102,8 @@ nav button[aria-current=true] .nav-pill{background:var(--tint)}
 <div class="two"><button type="button" id="cancel">Annulla</button><button type="button" id="del" class="neg">Elimina</button></div>
 </form></div>
 <script>
-const SPESE=["Cibo","Veicoli","Casa","Servizi","Svago","Viaggi","Spese mediche","Oggetti personali","Regali","Altro"];
-const CAT_COLORS={
-  "Cibo":"#0b1209","Veicoli":"#2f5d50","Casa":"#7a4966","Servizi":"#3b6e8c",
-  "Svago":"#b56576","Viaggi":"#4f772d","Spese mediche":"#9c3d54",
-  "Oggetti personali":"#6d597a","Regali":"#c08552","Altro":"#5c677d"
-};
+const SPESE=["Affitto / Mutuo", "Utenze", "Cibo", "Trasporti e auto", "Abbonamenti", "Tasse e Bolli", "Salute", "Abbigliamento e cura", "Tempo libero", "Viaggi", "Regali", "Altro"];
+const CAT_COLORS={"Affitto / Mutuo": "#0b1209", "Utenze": "#2f5d50", "Cibo": "#3b6e8c", "Trasporti e auto": "#4f772d", "Abbonamenti": "#7a4966", "Tasse e Bolli": "#9c3d54", "Salute": "#b56576", "Abbigliamento e cura": "#6d597a", "Tempo libero": "#c08552", "Viaggi": "#2a6f97", "Regali": "#8d5b4c", "Altro": "#5c677d"};
 const CATS=[...SPESE,"Entrate","Investimenti"];
 const MESI="gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre".split(" ");
 const DB_NAME="finanze_locale_db",DB_VER=1,BACKUP_DAYS=14;
@@ -125,7 +122,7 @@ const ICONS={
   add:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`
 };
 
-let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null,searchQ="",catFilter="";
+let db=null,months={},budgets={},meta={lastBackup:null,dismissedAt:null},ready=false,tab="home",ym=today.slice(0,7),editing=null,searchQ="",catFilter="",wipeArmed=false;
 
 function openDB(){
   return new Promise((resolve,reject)=>{
@@ -154,6 +151,18 @@ function idbPut(store,val){
     tx.oncomplete=()=>resolve();
     tx.onerror=()=>reject(tx.error);
   });
+}
+async function wipeLocalDB(){
+  if(db){db.close();db=null}
+  await new Promise((resolve,reject)=>{
+    const req=indexedDB.deleteDatabase(DB_NAME);
+    req.onsuccess=()=>resolve();
+    req.onerror=()=>reject(req.error);
+    req.onblocked=()=>resolve();
+  });
+  months={};budgets={};meta={lastBackup:null,dismissedAt:null};wipeArmed=false;
+  db=await openDB();
+  await loadAll();
 }
 async function loadAll(){
   const mRows=await idbGetAll("months");
@@ -184,7 +193,7 @@ function matchesQuery(t,q){
   const raw=q.trim().toLowerCase();
   if(!raw)return true;
   if(t.desc.toLowerCase().includes(raw))return true;
-  const numStr=raw.replace(/[€\s\u00a0]/g,"");
+  const numStr=raw.replace(/[€\s ]/g,"");
   const eurPlain=(t.a/100).toFixed(2);
   const eurComma=eurPlain.replace(".",",");
   const eurNoZero=eurPlain.replace(/\.?0+$/,"");
@@ -311,13 +320,14 @@ function render(){
   <button class="btn" id="expJson">Esporta backup JSON</button>
   <button class="btn sec" id="impJson">Importa backup JSON (senza duplicati)</button>
   <button class="btn sec" id="expCsv">Esporta tutto in CSV</button>
+  <button class="btn danger" id="wipeDb">${wipeArmed?"Tocca ancora per cancellare tutti i dati locali":"Cancella tutti i dati locali"}</button>
   <div id="ioMsg" class="mut"></div></div>`;
  }
  $("view").innerHTML=h;
  if(tab==="mov")renderMovList();
 }
 
-const money=s=>{s=String(s).replace(/[€\s\u00a0]/g,"");if(s.includes(",")||/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"").replace(",",".");return /^\d+(\.\d{1,2})?$/.test(s)?Math.round(s*100):NaN};
+const money=s=>{s=String(s).replace(/[€\s ]/g,"");if(s.includes(",")||/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"").replace(",",".");return /^\d+(\.\d{1,2})?$/.test(s)?Math.round(s*100):NaN};
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function fail(e){$("status").hidden=false;$("status").textContent="Salvataggio non riuscito. Riprova. ("+(e&&e.message||"errore")+")"}
 
@@ -355,15 +365,15 @@ async function importJsonText(raw){
     for(const [id,t] of Object.entries(months[k]||{}))if(t&&!t.x)existingIds.add(id);
   }
   const byMonth={};
-  let added=0,skipped=0;
+  let added=0,skipped=0,invalid=0;
   for(const item of data.movimenti){
-    if(!item||typeof item.id!=="string"||!item.id.trim())continue;
+    if(!item||typeof item.id!=="string"||!item.id.trim()){invalid++;continue}
     if(existingIds.has(item.id)){skipped++;continue}
     const d=String(item.data||"");
     const desc=String(item.descrizione||"").trim();
     const c=String(item.categoria||"");
     const a=Number(item.centesimi);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!desc||!CATS.includes(c)||!Number.isInteger(a)||a<=0)continue;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!desc||!CATS.includes(c)||!Number.isInteger(a)||a<=0){invalid++;continue}
     const m=d.slice(0,7);
     (byMonth[m]||={})[item.id]={d,desc,c,a};
     existingIds.add(item.id);
@@ -379,7 +389,7 @@ async function importJsonText(raw){
   }
   render();
   const msg=$("ioMsg");
-  if(msg)msg.textContent=`Importati ${added} movimenti, saltati ${skipped} già presenti.`;
+  if(msg)msg.textContent=`Importati ${added} movimenti, saltati ${skipped} già presenti`+(invalid?`, ${invalid} non validi`:``)+".";
 }
 
 function openForm(id,monthOverride){
@@ -403,7 +413,7 @@ $("form").onsubmit=async e=>{e.preventDefault();const a=money($("amt").value),d=
 $("del").onclick=async()=>{if($("del").textContent==="Elimina"){$("del").textContent="Tocca ancora per eliminare";return}$("sheet").hidden=true;try{await saveMonth(editing.d.slice(0,7),{[editing.id]:{x:true}});render()}catch(e){fail(e)}};
 $("cancel").onclick=()=>$("sheet").hidden=true;
 $("fab").onclick=()=>openForm();
-$("nav").onclick=e=>{const b=e.target.closest("[data-tab]");if(b){tab=b.dataset.tab;render();scrollTo(0,0)}};
+$("nav").onclick=e=>{const b=e.target.closest("[data-tab]");if(b){wipeArmed=false;tab=b.dataset.tab;render();scrollTo(0,0)}};
 function step(n){if(tab==="anno")ym=(+ym.slice(0,4)+n)+ym.slice(4);else{const d=new Date(+ym.slice(0,4),+ym.slice(5)-1+n,1);ym=`${d.getFullYear()}-${pad(d.getMonth()+1)}`}render()}
 $("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);
 $("jsonFile").onchange=async e=>{
@@ -419,15 +429,21 @@ $("view").addEventListener("change",async e=>{
   e.target.style.borderColor="";budgets={...budgets,[c]:v};try{await saveBudgets()}catch(err){fail(err)}
 });
 $("view").onclick=async e=>{const go=e.target.closest("[data-go]"),r=e.target.closest("[data-id]"),m=e.target.closest("[data-month]");
- if(go){tab=go.dataset.go;render();scrollTo(0,0)}
+ if(go){wipeArmed=false;tab=go.dataset.go;render();scrollTo(0,0)}
  else if(e.target.closest("#homeAdd"))openForm();
  else if(r)openForm(r.dataset.id,r.dataset.ym);
  else if(m){ym=m.dataset.month;tab="mese";render()}
  else if(e.target.id==="expJson"||e.target.id==="expJsonBanner")await exportJson();
  else if(e.target.id==="impJson")$("jsonFile").click();
+ else if(e.target.id==="wipeDb"){
+  if(!wipeArmed){wipeArmed=true;render();return}
+  try{await wipeLocalDB();render();const msg=$("ioMsg");if(msg)msg.textContent="Database locale azzerato."}catch(err){fail(err)}
+ }
  else if(e.target.id==="expCsv"){
   const rows=Object.keys(months).sort().flatMap(k=>list(k).reverse()).map(t=>[t.d.split("-").reverse().join("/"),'"'+t.desc.replace(/"/g,'""').replace(/^[=+\-@]/,"'$&")+'"',t.c,(t.a/100).toFixed(2).replace(".",",")].join(";"));
-  downloadFile(`finanze-${today}.csv`,"\ufeffData;Descrizione;Categoria;Importo\n"+rows.join("\n"),"text/csv;charset=utf-8");
+  downloadFile(`finanze-${today}.csv`,"﻿Data;Descrizione;Categoria;Importo
+"+rows.join("
+"),"text/csv;charset=utf-8");
  }};
 
 render();
